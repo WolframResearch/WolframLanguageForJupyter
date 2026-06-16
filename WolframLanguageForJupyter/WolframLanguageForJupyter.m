@@ -35,8 +35,8 @@ projectHome = DirectoryName[$InputFileName];
 (* establishes link with Wolfram Engine at mathBin and evaluates $Version/$VersionNumber *)
 (* returns string form *)
 getVersionFromKernel[mathBin_String] :=
-	Module[{link, res},
-		link = 
+	Module[{link, packet, version = $Failed},
+		link =
 			LinkLaunch[
 				StringJoin[
 					{
@@ -49,15 +49,25 @@ getVersionFromKernel[mathBin_String] :=
 		If[FailureQ[link],
 			Return[$Failed];
 		];
-		(* bleed link *)
-		While[LinkReadyQ[link, 0.5], LinkRead[link];];
+		(* drain initial packets emitted during kernel startup; allow several
+		   seconds between packets so a slow init.m does not cause the loop to
+		   exit before InputNamePacket arrives *)
+		While[LinkReadyQ[link, 5.0], LinkRead[link];];
 		LinkWrite[link, Unevaluated[$VersionNumber]];
-		res = StringTrim[ToString[LinkRead[link]], "ReturnPacket[" | "]"];
-		LinkClose[link];
-		If[!StringContainsQ[res, "[" | "]"],
-			Return[res];,
-			Return[$Failed];
+		(* read response packets until a ReturnPacket arrives; ignore any
+		   stray InputName/Output/Text packets that may still be in flight *)
+		Do[
+			If[!LinkReadyQ[link, 5.0], Break[]];
+			packet = LinkRead[link];
+			If[MatchQ[packet, _ReturnPacket],
+				version = ToString[First[packet]];
+				Break[];
+			];
+			,
+			{10}
 		];
+		LinkClose[link];
+		Return[version];
 	];
 
 (* determine display name for Jupyter installation from Wolfram Engine $Version/$VersionNumber *)
